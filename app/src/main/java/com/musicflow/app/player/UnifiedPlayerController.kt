@@ -65,6 +65,11 @@ class UnifiedPlayerController(
         PlaybackServiceBridge.onPreviousRequested = { skipPrevious() }
         PlaybackServiceBridge.hasNextTrack = { canSkipNext() }
         PlaybackServiceBridge.hasPreviousTrack = { canSkipPrevious() }
+        PlaybackServiceBridge.onTaskRemovedStop = { resetStateOnClose() }
+        PlaybackServiceBridge.onServiceDestroyed = {
+            mediaController = null
+            controllerFuture = null
+        }
 
         connectService()
         startProgressTicker()
@@ -155,7 +160,9 @@ class UnifiedPlayerController(
     fun playQueue(tracks: List<MediaTrack>, startIndex: Int = 0, forceVideoMode: Boolean? = null) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
-        if (mediaController == null) {
+        val activeController = mediaController
+        if (activeController == null || !activeController.isConnected) {
+            mediaController = null
             pendingStart = Triple(tracks, safeIndex, forceVideoMode)
             connectService()
             return
@@ -239,6 +246,20 @@ class UnifiedPlayerController(
             stop()
             clearMediaItems()
         }
+        _playbackState.update {
+            PlaybackState(
+                playbackSpeed = it.playbackSpeed,
+                shuffleEnabled = it.shuffleEnabled,
+                repeatMode = it.repeatMode
+            )
+        }
+    }
+
+    private fun resetStateOnClose() {
+        resolveJob?.cancel()
+        prefetchJob?.cancel()
+        cancelSleepTimer()
+        currentResolved = null
         _playbackState.update {
             PlaybackState(
                 playbackSpeed = it.playbackSpeed,

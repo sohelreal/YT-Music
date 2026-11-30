@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
+import androidx.core.app.ServiceCompat
 import androidx.media3.session.MediaSessionService
 import com.musicflow.app.MainActivity
 import com.musicflow.app.R
@@ -22,6 +23,8 @@ object PlaybackServiceBridge {
     @Volatile var hasNextTrack: () -> Boolean = { false }
     @Volatile var hasPreviousTrack: () -> Boolean = { false }
     @Volatile var onExoPlayerAttached: ((ExoPlayer?) -> Unit)? = null
+    @Volatile var onTaskRemovedStop: (() -> Unit)? = null
+    @Volatile var onServiceDestroyed: (() -> Unit)? = null
 }
 
 @OptIn(UnstableApi::class)
@@ -125,14 +128,22 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = exoPlayer
-        if (player == null || !player.playWhenReady || player.playbackState == Player.STATE_IDLE) {
-            stopSelf()
+        // Stop playback and clear notification immediately when the user closes/swipes the app from Recents.
+        // Pressing Home or locking the screen does NOT trigger onTaskRemoved, so background play keeps working.
+        PlaybackServiceBridge.onTaskRemovedStop?.invoke()
+        exoPlayer?.apply {
+            playWhenReady = false
+            stop()
+            clearMediaItems()
         }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         PlaybackServiceBridge.onExoPlayerAttached?.invoke(null)
+        PlaybackServiceBridge.onServiceDestroyed?.invoke()
         mediaSession?.release()
         mediaSession = null
         exoPlayer?.release()
